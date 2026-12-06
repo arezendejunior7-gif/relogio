@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meu Relógio</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px}
+button{display:block;width:100%;padding:18px;margin:10px 0;border:0;border-radius:12px;font-size:18px;background:#c62835;color:#fff}
+button:disabled{background:#444;color:#888}
+#bat{font-size:56px;text-align:center;margin:16px}
+#status{text-align:center;color:#aaa}
+pre{font-size:12px;color:#7d7;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>Meu Relógio</h1>
+<p id="status">Desconectado</p>
+<div id="bat">--%</div>
+<button id="con">Conectar</button>
+<button id="find" disabled>Encontrar relógio</button>
+<button id="upd" disabled>Atualizar bateria</button>
+<pre id="log"></pre>
+<script>
+const SVC='6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const RX='6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // celular -> relógio
+const TX='6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // relógio -> celular
+const $=id=>document.getElementById(id);
+let device, rx;
+const hex=a=>[...a].map(b=>b.toString(16).padStart(2,'0')).join(' ').toUpperCase();
+const log=t=>$('log').textContent=t+'\n'+$('log').textContent;
+function ligado(on){
+  $('find').disabled=$('upd').disabled=!on;
+  $('status').textContent=on?'Conectado':'Desconectado';
+}
+async function enviar(bytes){
+  try{
+    await rx.writeValueWithoutResponse(new Uint8Array(bytes));
+    log('> '+hex(bytes));
+  }catch(e){log('Erro: '+e.message)}
+}
+const bateria=()=>enviar([0xAB,0,4,0xFF,0x91,0x80,1]);
+function receber(ev){
+  const d=new Uint8Array(ev.target.value.buffer);
+  log('< '+hex(d));
+  if(d.length>=8&&d[0]==0xAB&&d[4]==0x91){
+    $('bat').textContent=d[7]+'%'+(d[6]==1?' ⚡':'');
+  }
+}
+$('con').onclick=async()=>{
+  if(!navigator.bluetooth){log('Abra no Chrome, por um endereço https.');return}
+  try{
+    $('status').textContent='Conectando...';
+    device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'X5'}],optionalServices:[SVC]});
+    device.addEventListener('gattserverdisconnected',()=>ligado(false));
+    const server=await device.gatt.connect();
+    const s=await server.getPrimaryService(SVC);
+    rx=await s.getCharacteristic(RX);
+    const tx=await s.getCharacteristic(TX);
+    tx.addEventListener('characteristicvaluechanged',receber);
+    await tx.startNotifications();
+    ligado(true);
+    await bateria();
+  }catch(e){ligado(false);log('Erro: '+e.message)}
+};
+$('find').onclick=()=>enviar([0xAB,0,3,0xFF,0x71,0x80]);
+$('upd').onclick=bateria;
+</script>
+</body>
+</html>
